@@ -15,6 +15,7 @@ HydrodynamicsPlugin and ThrusterPlugin.
 | [RUNBOOK_SIMULASI.md](RUNBOOK_SIMULASI.md) | Step-by-step simulation runbook (Bahasa Indonesia): prerequisites, Gazebo + ArduSub SITL + QGroundControl, testing an external ROS 2 program, troubleshooting |
 | [models/sim_course/README.md](models/sim_course/README.md) | Static obstacle course: layout, coordinate table, how to move or remove pieces |
 | [models/sauvc_pool/README.md](models/sauvc_pool/README.md) | SAUVC qualification arena: pool depth profile, gate dimensions, reference colours |
+| [models/pipa/README.md](models/pipa/README.md) | Underwater pipeline inspection system: geometry, seabed, ROV camera, and how to regenerate assets |
 
 The repo is tested with `~/ardupilot_gazebo` and `~/ardupilot_sitl`; see the
 runbook for the exact commands and the `--out` MAVLink endpoints used to feed a
@@ -26,8 +27,10 @@ ROS 2 control program.
 |---|---|
 | `scripts/start_sim.sh [world]` | Start Gazebo with the right environment. Refuses to start if another Gazebo server is already running. |
 | `scripts/start_sim.sh [world] --fpv` | Same, plus an FPV camera panel next to the 3D view (image from the nose of `bluerov2_heavy`). The 3D view stays a free camera, so Follow (TPP) still works. |
+| `scripts/start_pipe_sim.sh [--server\|--no-gui]` | Start the underwater pipeline inspection world (`pipa_underwater.world`) with the underwater GUI layout. `--server` runs headless. |
 | `scripts/check_sim.sh` | Detect and clean up leftover Gazebo / SITL / MAVProxy sessions. |
 | `scripts/make_pool_assets.py` | Regenerate the SAUVC pool tile textures and floor/wall meshes (`models/sauvc_pool/`). |
+| `scripts/make_pipe_assets.py` | Regenerate the pipeline models, seabed, water surface, ROV variant, world, and GUI config for the pipe inspection scene. |
 | `scripts/cw.sh`, `ccw.sh`, `forward.sh`, `up.sh`, `down.sh`, `stop.sh` | Send raw thrust commands to a model (no ArduPilot needed). |
 
 > Two Gazebo servers publishing to the same world topics make the ROV flicker
@@ -61,6 +64,7 @@ where `<gazebo-world-file>` should be replaced with:
 * `bluerov2_heavy_underwater.world` for the BlueROV2 Heavy configuration
 * `bluerov2_ping.world` for a BlueROV2 base with a Ping sonar
 * `sauvc_qualification.world` for the SAUVC qualification arena (see below)
+* `pipa_underwater.world` for the underwater pipeline inspection scene (see below)
 
 The three BlueROV2 training worlds include the static `sim_course` obstacle
 course around the spawn point (gates, slalom poles, a pipe hurdle, a pipeline,
@@ -108,6 +112,49 @@ backend is chosen by `model_path`: empty means the classical HSV detector, a
 `.pt` path will select YOLO once that backend is added — `sauvc_qual` never
 changes because it only reads `ROVCamera`.
 
+### Underwater pipeline inspection world
+
+`pipa_underwater.world` is a separate underwater pipeline inspection scene.
+It does not include `sim_course` and does not modify any of the original
+worlds or models:
+
+* Main straight orange pipeline: radius 0.15 m, length 10 m, running along
+  `+x` at world `x = 1.5..11.5`, `y = 0`, centre `z = -2.0` (top 1.85 m
+  below the surface). Includes flanges, concrete sleepers, and zinc anodes.
+* Downstream elbow, branch, and vertical riser with a yellow buoyancy module,
+  handwheel valve, and a side flowline to a subsea valve tree.
+* Procedural seabed with dunes, reef ridge, trench, underwater-graded sand
+  texture with caustics, scattered rocks, kelp, and coral. A flat shelf
+  corridor keeps the pipeline area clear.
+* Translucent water surface at `z = 0` and blue underwater lighting/fog.
+* `bluerov2_heavy_pipe`: copy of the Heavy ROV with an added downward-facing
+  `bottom_camera` sensor tilted 40° forward from nadir. The ROV spawns at
+  `(0, 0, -1.0)` facing `+x`.
+
+```bash
+./scripts/start_pipe_sim.sh              # GUI + underwater camera layout
+./scripts/start_pipe_sim.sh --server     # headless server
+```
+
+Image topic for the downward camera:
+
+~~~text
+/world/pipa_underwater/model/bluerov2_heavy_pipe/link/base_link/sensor/bottom_camera/image
+~~~
+
+The pipe detection package lives in `~/ros2_projects/pipetrackingros2_ws`:
+
+```bash
+source /opt/ros/humble/setup.bash
+source ~/ros2_projects/pipetrackingros2_ws/install/setup.bash
+ros2 launch pipe_tracker pipe_detect.launch.py
+```
+
+It bridges the camera image and publishes `/pipe/offset`, `/pipe/visible`,
+`/pipe/info`, and `/pipe/debug`. See
+[models/pipa/README.md](models/pipa/README.md) for the full geometry table
+and the asset generator.
+
 ### Cameras: TPP and FPV
 
 The 3D view in Gazebo is a free camera, not a robot camera. The third-person
@@ -139,9 +186,11 @@ The camera is rendered by the `gz-sim-sensors-system` plugin in
 /world/bluerov2_heavy_underwater/model/bluerov2_heavy/link/base_link/sensor/fpv_camera/image
 ~~~
 
-Only `bluerov2_heavy` has a camera so far. The sensor has no collision, so
-mass, buoyancy and hydrodynamics are unaffected; it only costs render time
-(measured ~7% RTF at 15 Hz on this machine).
+`bluerov2_heavy` has the nose `fpv_camera`; the pipeline variant
+`bluerov2_heavy_pipe` also has a downward-facing `bottom_camera` (see the
+pipeline section above). The sensors have no collision, so mass, buoyancy
+and hydrodynamics are unaffected; they only cost render time (measured ~7%
+RTF at 15 Hz on this machine).
 
 Once Gazebo has been launched, you can directly send thrust commands to the BlueROV2
 model in Gazebo:

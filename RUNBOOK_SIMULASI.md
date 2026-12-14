@@ -9,9 +9,11 @@ Ada tiga skenario:
 | **A — Basic + QGroundControl** | Memastikan Gazebo, SITL, dan QGC sehat | Tidak |
 | **B — Uji `rovros2_ws`** | Menguji program ROV yang dideploy ke Jetson | Ya |
 | **C — Arena SAUVC** | Latihan babak penyisihan SAUVC (§1.7) | Tidak (opsional) |
+| **D — Inspeksi pipa bawah air** | Melihat pipa dari kamera bawah dan menguji deteksi offset (§1.8) | Tidak untuk world; `pipetrackingros2_ws` untuk deteksi |
 
 Skenario B = Skenario A + tiga flag `--out` + node ROS. **Kode `rovros2_ws` tidak diubah sama sekali.**
 Skenario C = Skenario A dengan world `sauvc_qualification.world`.
+Skenario D = world terpisah `pipa_underwater.world` dengan model pipa, seabed, dan kamera bawah.
 
 Konfigurasi yang dipakai di seluruh dokumen:
 
@@ -21,7 +23,8 @@ Konfigurasi yang dipakai di seluruh dokumen:
 | World | `bluerov2_heavy_underwater.world` |
 | Arena | `sim_course` — obstacle course statis (lihat §1.5) |
 | Arena SAUVC | `sauvc_qualification.world` — kolam + gate kualifikasi (lihat §1.7) |
-| Kamera | TPP (Follow) dan FPV opsional via `--fpv` (lihat §1.6) |
+| Arena pipa | `pipa_underwater.world` — sistem pipa bawah air + kamera bawah (lihat §1.8) |
+| Kamera | TPP (Follow) dan FPV opsional via `--fpv` (lihat §1.6); `bottom_camera` di `bluerov2_heavy_pipe` |
 | Frame SITL | `vectored_6dof` (`FRAME_CONFIG = 2`) |
 | Fisika | Gazebo Harmonic (`gz sim`) |
 | Autopilot | ArduSub SITL dari `~/ardupilot_sitl` |
@@ -35,6 +38,8 @@ Ada dua script bantuan yang dipakai sepanjang runbook ini:
 | `scripts/check_sim.sh` | Cek & bersihkan sesi Gazebo/SITL/MAVProxy yang tertinggal. **Jalankan sebelum mulai.** |
 | `scripts/start_sim.sh` | Start Gazebo + set environment. **Menolak start** kalau sudah ada server Gazebo lain. |
 | `scripts/start_sim.sh --fpv` | Sama, tapi menambah panel kamera FPV di samping 3D view (lihat §1.6). |
+| `scripts/start_pipe_sim.sh` | Start world inspeksi pipa `pipa_underwater.world` + GUI bawah air (lihat §1.8). Opsi `--server` / `--no-gui` untuk headless. |
+| `scripts/make_pipe_assets.py` | Regenerate seluruh aset world pipa (model, seabed, kamera ROV, world, GUI config). |
 
 Sisanya (`cw.sh`, `ccw.sh`, `forward.sh`, `up.sh`, `down.sh`, `stop.sh`) adalah
 utilitas lama untuk mengirim thrust langsung ke Gazebo tanpa ArduPilot.
@@ -374,6 +379,77 @@ ros2 topic echo --once /sauvc/detection
 ros2 topic echo /rov/control/command
 ```
 
+### 1.8 World inspeksi pipa bawah air
+
+World terpisah untuk validasi awal *pipe tracking*:
+`worlds/pipa_underwater.world`. **World asli tidak diubah** dan world ini
+tidak memuat `sim_course`. Seluruh aset dihasilkan oleh
+`python3 scripts/make_pipe_assets.py`.
+
+```bash
+./scripts/start_pipe_sim.sh              # Gazebo GUI + layout bawah air
+./scripts/start_pipe_sim.sh --server     # server saja (headless sensor)
+```
+
+Geometri utama:
+
+| Item | Nilai |
+|---|---|
+| Spawn ROV | `(0, 0, -1.0)` menghadap `+x` (`bluerov2_heavy_pipe`) |
+| Pipa utama | silinder oranye, radius 0.15 m, panjang 10 m |
+| Posisi pipa | `x = 1.5 .. 11.5`, `y = 0`, pusat `z = -2.0` (puncak −1.85 m) |
+| Dasar laut koridor | landasan datar di `z = -2.16`, dikelilingi dune/ridge/trench |
+| Permukaan air | bidang transparan di `z = 0` |
+| Kamera bawah | `bottom_camera` di `bluerov2_heavy_pipe`, 1280×720, hfov 1.6 rad, 15 Hz |
+
+Komponen sistem pipa: flensa, sadel beton, anoda zinc, elbow + cabang +
+riser vertikal dengan modul buoyancy kuning dan handwheel merah, serta
+cabang samping ke subsea valve tree. Model pendukung: `models/pipa/`,
+`models/seabed_pipa/`, `models/water_surface/`,
+`models/bluerov2_heavy_pipe/`. Detail lengkap ada di
+[`models/pipa/README.md`](models/pipa/README.md).
+
+`bottom_camera` menghadap ke bawah dan dimiringkan 40° ke depan dari
+vertikal (50° di bawah horizontal), sehingga pipa di depan ROV langsung
+masuk pandangan. Topik gambar:
+
+```text
+/world/pipa_underwater/model/bluerov2_heavy_pipe/link/base_link/sensor/bottom_camera/image
+```
+
+Deteksi pipa + offset lateral dijalankan dari workspace
+`~/ros2_projects/pipetrackingros2_ws` (tidak perlu SITL untuk tahap ini):
+
+```bash
+source /opt/ros/humble/setup.bash
+source ~/ros2_projects/pipetrackingros2_ws/install/setup.bash
+ros2 launch pipe_tracker pipe_detect.launch.py
+```
+
+Topik output: `/pipe/offset` (`std_msgs/Float32`), `/pipe/visible`
+(`std_msgs/Bool`), `/pipe/info` (`std_msgs/String` JSON), dan `/pipe/debug`
+(`sensor_msgs/Image` overlay). Offset = `(cx − W/2) / (W/2)`; positif berarti
+centroid pipa di kanan tengah gambar.
+
+Untuk menguji tanda offset tanpa menggerakkan thruster, pindahkan pose ROV
+lewat layanan Gazebo:
+
+```bash
+gz service -s /world/pipa_underwater/set_pose \
+  --reqtype gz.msgs.Pose --reptype gz.msgs.Boolean --timeout 5000 \
+  --req 'name: "bluerov2_heavy_pipe",
+          position: {x: 4.5, y: 0.45, z: -1.05},
+          orientation: {w: 1}'
+```
+
+Cek cepat:
+
+```bash
+ros2 topic echo --once /pipe/offset
+ros2 topic echo --once /pipe/visible
+ros2 topic echo --once --full-length /pipe/info
+```
+
 ---
 
 ## 2. Persiapan (sekali per sesi)
@@ -703,6 +779,13 @@ Skenario C (arena SAUVC / latihan kualifikasi)
   C1  ./scripts/start_sim.sh sauvc_qualification.world --fpv
   C2  sim_vehicle.py -f vectored_6dof -N --model=JSON
   C3  QGC (opsional)
+
+Skenario D (inspeksi pipa bawah air)
+  D0  ./scripts/check_sim.sh
+  D1  ./scripts/start_pipe_sim.sh
+  D2  source ~/ros2_projects/pipetrackingros2_ws/install/setup.bash
+      ros2 launch pipe_tracker pipe_detect.launch.py
+  D3  ros2 topic echo /pipe/offset
 ```
 
 Urutan start selalu: **bersihkan → Gazebo → SITL → QGC → node ROS.**
@@ -747,6 +830,10 @@ Urutan start selalu: **bersihkan → Gazebo → SITL → QGC → node ROS.**
    `model.sdf` adalah hasil generate (`scripts/generate_model.py`). Kalau
    hanya `.sdf` yang diedit, perubahan hilang pada regenerate berikutnya —
    termasuk sensor `fpv_camera`.
+10. **Jangan edit aset pipa hasil generate secara langsung.**
+    Model `pipa`, `seabed_pipa`, `water_surface`, `bluerov2_heavy_pipe`,
+    world `pipa_underwater.world`, dan `pipa_gui.config` dihasilkan oleh
+    `scripts/make_pipe_assets.py`. Ubah script lalu jalankan ulang.
 
 ---
 
@@ -762,6 +849,7 @@ Urutan start selalu: **bersihkan → Gazebo → SITL → QGC → node ROS.**
 | ROV di Gazebo tidak bergerak walau armed | frame tidak cocok / Gazebo paused | `param show FRAME_CONFIG` harus 2; tekan Play |
 | Panel FPV hitam | world bukan `bluerov2_heavy`, atau `lock_step` masih menunggu SITL | pakai `bluerov2_heavy_underwater.world`; jalankan SITL (A2); tekan Play (§1.6) |
 | `--fpv` ditolak script | world itu belum punya sensor kamera | hanya `bluerov2_heavy_underwater.world` yang punya `fpv_camera` |
+| Topik `bottom_camera` tidak muncul | world pipa belum jalan, atau dijalankan tanpa sensor/GUI yang aktif | jalankan `./scripts/start_pipe_sim.sh`; cek `gz topic -l \| grep bottom_camera` |
 
 ---
 
