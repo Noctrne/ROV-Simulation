@@ -1,0 +1,102 @@
+<?xml version="1.0" ?>
+<!-- Underwater pipeline inspection world for the Dec 14-18 sprint.
+     Original worlds (bluerov2_underwater.world, bluerov2_heavy_underwater.world,
+     bluerov2_ping.world, sauvc_qualification.world) are not modified.
+
+     Main pipeline: straight orange pipe r=0.15 m, L=10 m, centre at
+     (6.5, 0, -2.0), i.e. x = 1.5 .. 11.5 and top 1.85 m below the surface.
+     ROV spawn: (0, 0, -1.0), facing +x; bottom_camera looks 40 deg forward
+     from straight down so the pipe starts in view.
+
+     Run with scripts/start_pipe_sim.sh (see script usage). -->
+<sdf version="1.6">
+  <world name="pipa_underwater">
+
+    <!-- Base Gazebo plugins -->
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+
+    <!-- Camera sensors (bottom_camera and fpv_camera) -->
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+
+    <!-- Buoyancy: air above z=0, water below z=0, only the ROV is dynamic -->
+    <plugin filename="gz-sim-buoyancy-system" name="gz::sim::systems::Buoyancy">
+      <graded_buoyancy>
+        <default_density>1000</default_density>
+        <density_change>
+          <above_depth>0</above_depth>
+          <density>1</density>
+        </density_change>
+      </graded_buoyancy>
+      <enable>bluerov2_heavy_pipe</enable>
+    </plugin>
+
+    <!-- Underwater atmosphere: blue ambient, dark blue background, water haze -->
+    <scene>
+      <ambient>0.12 0.34 0.46 1</ambient>
+      <background>0.01 0.09 0.16 1</background>
+      <shadows>true</shadows>
+      <fog>
+        <color>0.02 0.18 0.27 1</color>
+        <type>linear</type>
+        <start>2.0</start>
+        <end>30.0</end>
+        <density>1.0</density>
+      </fog>
+      <grid>false</grid>
+    </scene>
+
+    <!-- Blue-tinted sunlight filtered through the water surface -->
+    <light type="directional" name="underwater_sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 12 0 0 0</pose>
+      <diffuse>0.58 0.86 1.0 1</diffuse>
+      <specular>0.25 0.45 0.60 1</specular>
+      <direction>-0.28 0.18 -1</direction>
+      <attenuation>
+        <range>120</range>
+        <constant>0.55</constant>
+        <linear>0.008</linear>
+        <quadratic>0.0</quadratic>
+      </attenuation>
+    </light>
+
+    <!-- Soft fill light from the opposite side for readable shadows -->
+    <light type="directional" name="underwater_fill">
+      <cast_shadows>false</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.14 0.38 0.50 1</diffuse>
+      <specular>0.04 0.08 0.10 1</specular>
+      <direction>0.4 -0.35 -1</direction>
+    </light>
+
+    <include>
+      <uri>model://seabed_pipa</uri>
+      <pose>0 0 0 0 0 0</pose>
+      <name>seabed_pipa</name>
+    </include>
+
+    <include>
+      <uri>model://pipa</uri>
+      <pose>6.5 0 -2.0 0 0 0</pose>
+      <name>pipa</name>
+    </include>
+
+    <include>
+      <uri>model://water_surface</uri>
+      <pose>0 0 0 0 0 0</pose>
+      <name>water_surface</name>
+    </include>
+
+    <include>
+      <uri>model://bluerov2_heavy_pipe</uri>
+      <pose>0 0 -1.0 0 0 0</pose>
+      <name>bluerov2_heavy_pipe</name>
+    </include>
+
+  </world>
+</sdf>
