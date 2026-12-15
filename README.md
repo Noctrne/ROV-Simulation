@@ -155,6 +155,76 @@ It bridges the camera image and publishes `/pipe/offset`, `/pipe/visible`,
 [models/pipa/README.md](models/pipa/README.md) for the full geometry table
 and the asset generator.
 
+### Pipeline tracking: lateral follow controller and 15–18 Dec results
+
+The follow controller is `pipe_follow.py` in the `pipe_tracker` package
+(`~/ros2_projects/pipetrackingros2_ws/src/pipe_tracker/pipe_tracker/pipe_follow.py`).
+It subscribes to `/pipe/offset` and `/pipe/visible`, reads the ROV pose from
+Gazebo `/world/pipa_underwater/pose/info`, and publishes thrust commands
+directly to `/model/bluerov2_heavy/joint/thruster{1..8}_joint/cmd_thrust`
+(Gazebo transport; ArduSub SITL is not used in this stage).
+
+Control summary:
+
+* Lateral P/PD on normalized camera offset: `u_lat = -(kp*e + kd*de)`
+  with `kp_lateral=12.0`, `kd_lateral=40.0`, deadband `0.03`, clamp `±20`.
+  Positive `e` (pipe right of frame, ROV on `+y` side) commands sway to `-y`.
+* Sign was verified with a short pulse `T1+T3=+5` for 0.8 s (measured
+  `dy=-0.023 m`, `dx≈0`, `dyaw≈0`) before the three runs.
+* Constant slow forward command `4.0` (~0.10 m/s), depth hold on
+  `z_target=-1.05 m`, yaw hold, and failsafe: `pipe_visible=false` for more
+  than `0.5 s` latches all thrusters to zero and stops the run.
+* 20 Hz CSV logger with columns `run_id,t,x,y,z,yaw,offset,visible,cmd_maju,
+  cmd_lateral,cmd_vertikal,cmd_yaw,thruster1..8,failsafe`.
+
+Run from the workspace with the headless simulator and detector already
+running:
+
+```bash
+cd ~/ros2_projects/pipetrackingros2_ws
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+# reset pose before each run only (never during a run):
+gz service -s /world/pipa_underwater/set_pose \
+  --reqtype gz.msgs.Pose --reptype gz.msgs.Boolean --timeout 3000 \
+  --req 'name: "bluerov2_heavy_pipe",
+          position: {x: 5.2, y: 0.0, z: -1.05}, orientation: {w: 1}'
+ros2 run pipe_tracker pipe_follow --ros-args \
+  -p run_id:=run1_awal_0m -p csv_path:=/tmp/run1.csv \
+  -p max_duration:=30.0 -p target_x:=7.8 -p max_x:=8.0
+# analyze combined follow_runs.csv -> deviasi_lateral.csv, rekap_run.csv, plots
+python3 scripts/analyze_follow.py --input follow_runs.csv --out-dir .
+```
+
+Helper scripts in `~/ros2_projects/pipetrackingros2_ws/scripts/`:
+`run_follow_runs.sh` (three runs, reset before each, captures a real
+`/pipe/debug` frame and a non-camera rosbag for run 1),
+`verify_thruster_sign.py` (pre-run sign pulse),
+`analyze_follow.py` (metrics and plots), and
+`magnetometer_feasibility.py` (analytical dipole study).
+
+Validation results (early validation in Gazebo simulation only, not a real
+pipeline inspection). Evaluation window is control start `t=0` until stop;
+lateral deviation is `e_y(t) = y_rov(t)` in metres relative to straight pipe
+axis `y = 0`; convergence means `|e_y| <= 0.10 m` held for at least 2 s:
+
+| run_id | y awal (m) | durasi (s) | RMSE e_y (m) | maks |e_y| (m) | konvergen (s) | akhir |e_y| (m) | visible (%) | status |
+|---|---|---|---|---|---|---|---|---|
+| run1_awal_0m | 0.012 | 25.05 | 0.0383 | 0.0857 | 0.05 | 0.0746 | 100.0 | valid |
+| run2_awal_pos | 0.357 | 23.90 | 0.1429 | 0.3571 | 4.15 | 0.0279 | 100.0 | valid |
+| run3_awal_neg | -0.288 | 23.44 | 0.0944 | 0.2877 | 2.94 | 0.0673 | 100.0 | valid |
+
+All three runs reached `x >= 7.8 m` with `pipe_visible=true` throughout.
+Residual lateral oscillation of about ±0.18 m appears late in the run, so
+the controller is an early-stage tracking validation, not a tuned field
+controller. Magnetometer study (17 Dec) is analytical only: no magnetometer
+topic was present in the available rosbag (`hari2_run1_awal_0m` records
+`/pipe/offset`, `/pipe/visible`, `/pipe/info`, and pose); assumed compass
+noise `0.1/0.5/1.0 µT` is labelled as an assumption and still needs
+measurement in water. Evidence is in
+`Jurnal Harian/Work/Dokumentasi/Desember/20261215_*` through
+`20261218_*` and `Jurnal Harian/Work/Simulasi_Sprint/`.
+
 ### Cameras: TPP and FPV
 
 The 3D view in Gazebo is a free camera, not a robot camera. The third-person

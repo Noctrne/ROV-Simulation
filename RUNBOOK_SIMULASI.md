@@ -450,6 +450,53 @@ ros2 topic echo --once /pipe/visible
 ros2 topic echo --once --full-length /pipe/info
 ```
 
+
+#### 1.8.1 Kendali follow lateral dan analisis hasil (15–18 Des 2026)
+
+Setelah world dan detektor berjalan (headless cukup untuk run):
+
+```bash
+# Terminal 1
+cd ~/ROV-Simulation && ./scripts/start_pipe_sim.sh --server
+# Terminal 2
+source /opt/ros/humble/setup.bash
+source ~/ros2_projects/pipetrackingros2_ws/install/setup.bash
+ros2 launch pipe_tracker pipe_detect.launch.py
+# Terminal 3 — tiga run berurutan, reset pose hanya sebelum tiap run
+cd ~/ros2_projects/pipetrackingros2_ws
+./scripts/run_follow_runs.sh /tmp/hari2_official
+```
+
+Atau jalankan satu run manual dengan `ros2 run pipe_tracker pipe_follow
+--ros-args -p run_id:=... -p csv_path:=... -p max_duration:=30.0
+-p target_x:=7.8 -p max_x:=8.0`. `pipe_follow` memakai thruster langsung
+Gazebo (topik `/model/bluerov2_heavy/joint/thruster{1..8}_joint/cmd_thrust`)
+dengan kendali lateral P/PD dari `/pipe/offset`, deadband 0,03, failsafe
+semua thruster nol bila `pipe_visible=false` lebih dari 0,5 detik, depth hold
+`z=-1.05 m`, dan logger CSV 20 Hz. Pulsa verifikasi tanda sebelum run:
+`python3 scripts/verify_thruster_sign.py` (T1+T3 positif -> sway `-y`).
+
+Gabungkan CSV tiga run menjadi `follow_runs.csv`, lalu:
+
+```bash
+python3 scripts/analyze_follow.py --input follow_runs.csv --out-dir .
+```
+
+Keluaran: `deviasi_lateral.csv`, `rekap_run.csv`,
+`20261216_01_grafik_deviasi.png`, `20261216_02_grafik_rmse.png`. Jendela
+evaluasi sama untuk semua run: kontrol mulai `t=0` sampai stop; metrik
+`e_y(t)=y_rov(t)` (m) terhadap sumbu pipa lurus `y=0`, offset kamera
+dilaporkan terpisah sebagai nilai ternormalisasi. Hasil validasi awal
+simulasi: ketiga run mencapai `x >= 7.8 m` dengan `visible_pct=100%`
+(RMSE 0,0383 / 0,1429 / 0,0944 m; waktu konvergen 0,05 / 4,15 / 2,94 s;
+semua status `valid`). Sisa osilasi lateral ±0,18 m pada bagian akhir run
+tercatat sebagai keterbatasan tuning. Studi magnetometer
+`python3 scripts/magnetometer_feasibility.py --out-dir .` bersifat
+analitis; tidak ada topik magnetometer pada rosbag yang tersedia sehingga
+ambang noise 0,1/0,5/1,0 µT adalah asumsi berlabel. Rosbag non-kamera run 1
+tersimpan di `~/ros2_projects/pipetrackingros2_ws/bags/hari2_run1_awal_0m`
+(tidak disertakan dalam paket zip).
+
 ---
 
 ## 2. Persiapan (sekali per sesi)
